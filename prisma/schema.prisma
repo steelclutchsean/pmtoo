@@ -1,0 +1,467 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================================================
+// AUTH MODELS (NextAuth.js)
+// ============================================================================
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ============================================================================
+// USER
+// ============================================================================
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+  passwordHash  String?
+
+  accounts             Account[]
+  sessions             Session[]
+  workspaceMemberships WorkspaceMember[]
+  projectMemberships   ProjectMember[]
+  assignedIssues       Issue[]       @relation("AssigneeRelation")
+  createdIssues        Issue[]       @relation("CreatorRelation")
+  comments             Comment[]
+  activities           Activity[]
+  savedViews           SavedView[]
+  createdInvites       Invite[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ============================================================================
+// WORKSPACE
+// ============================================================================
+
+model Workspace {
+  id          String  @id @default(cuid())
+  name        String
+  slug        String  @unique
+  description String?
+  image       String?
+
+  members  WorkspaceMember[]
+  projects Project[]
+  labels   Label[]
+  invites  Invite[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model WorkspaceMember {
+  id   String     @id @default(cuid())
+  role MemberRole @default(MEMBER)
+
+  userId      String
+  workspaceId String
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, workspaceId])
+  @@index([workspaceId])
+}
+
+model Invite {
+  id     String       @id @default(cuid())
+  email  String
+  token  String       @unique @default(cuid())
+  role   MemberRole   @default(MEMBER)
+  status InviteStatus @default(PENDING)
+
+  workspaceId String
+  invitedById String
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invitedBy User      @relation(fields: [invitedById], references: [id])
+
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([workspaceId])
+  @@index([email])
+}
+
+// ============================================================================
+// PROJECT
+// ============================================================================
+
+model Project {
+  id           String  @id @default(cuid())
+  name         String
+  key          String
+  description  String?
+  icon         String? @default("folder")
+  color        String? @default("#6366f1")
+  issueCounter Int     @default(0)
+
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  members    ProjectMember[]
+  issues     Issue[]
+  sprints    Sprint[]
+  statuses   Status[]
+  labels     Label[]
+  savedViews SavedView[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([workspaceId, key])
+  @@index([workspaceId])
+}
+
+model ProjectMember {
+  id   String     @id @default(cuid())
+  role MemberRole @default(MEMBER)
+
+  userId    String
+  projectId String
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, projectId])
+  @@index([projectId])
+}
+
+// ============================================================================
+// STATUS
+// ============================================================================
+
+model Status {
+  id       String         @id @default(cuid())
+  name     String
+  color    String         @default("#94a3b8")
+  category StatusCategory
+  position Int            @default(0)
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  issues Issue[]
+
+  @@unique([projectId, name])
+  @@index([projectId])
+}
+
+// ============================================================================
+// ISSUE
+// ============================================================================
+
+model Issue {
+  id          String   @id @default(cuid())
+  number      Int
+  title       String
+  description String?  @db.Text
+  priority    Priority @default(NONE)
+  storyPoints Int?
+  dueDate     DateTime?
+  sortOrder   Float    @default(0)
+
+  statusId  String
+  status    Status @relation(fields: [statusId], references: [id])
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  assigneeId String?
+  assignee   User? @relation("AssigneeRelation", fields: [assigneeId], references: [id], onDelete: SetNull)
+
+  creatorId String
+  creator   User @relation("CreatorRelation", fields: [creatorId], references: [id])
+
+  sprintId String?
+  sprint   Sprint? @relation(fields: [sprintId], references: [id], onDelete: SetNull)
+
+  parentId  String?
+  parent    Issue?  @relation("SubIssues", fields: [parentId], references: [id], onDelete: SetNull)
+  subIssues Issue[] @relation("SubIssues")
+
+  labels    IssueLabel[]
+  comments  Comment[]
+  activities Activity[]
+
+  outgoingRelations IssueRelation[] @relation("SourceIssue")
+  incomingRelations IssueRelation[] @relation("TargetIssue")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([projectId, number])
+  @@index([projectId, statusId])
+  @@index([assigneeId])
+  @@index([sprintId])
+  @@index([parentId])
+}
+
+model IssueRelation {
+  id   String       @id @default(cuid())
+  type RelationType
+
+  sourceId String
+  targetId String
+
+  source Issue @relation("SourceIssue", fields: [sourceId], references: [id], onDelete: Cascade)
+  target Issue @relation("TargetIssue", fields: [targetId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([sourceId, targetId, type])
+  @@index([targetId])
+}
+
+// ============================================================================
+// LABEL
+// ============================================================================
+
+model Label {
+  id    String @id @default(cuid())
+  name  String
+  color String @default("#6366f1")
+
+  workspaceId String?
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  issues IssueLabel[]
+
+  createdAt DateTime @default(now())
+
+  @@index([workspaceId])
+  @@index([projectId])
+}
+
+model IssueLabel {
+  issueId String
+  labelId String
+
+  issue Issue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  label Label @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@id([issueId, labelId])
+}
+
+// ============================================================================
+// SPRINT
+// ============================================================================
+
+model Sprint {
+  id          String       @id @default(cuid())
+  name        String
+  description String?
+  status      SprintStatus @default(PLANNED)
+  startDate   DateTime?
+  endDate     DateTime?
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  issues Issue[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([projectId])
+}
+
+// ============================================================================
+// COMMENT
+// ============================================================================
+
+model Comment {
+  id   String @id @default(cuid())
+  body String @db.Text
+
+  issueId String
+  issue   Issue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+
+  authorId String
+  author   User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  parentId String?
+  parent   Comment?  @relation("ThreadReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies  Comment[] @relation("ThreadReplies")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([issueId])
+  @@index([parentId])
+}
+
+// ============================================================================
+// ACTIVITY
+// ============================================================================
+
+model Activity {
+  id       String       @id @default(cuid())
+  action   ActivityType
+  field    String?
+  oldValue String?
+  newValue String?
+
+  issueId String
+  issue   Issue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+
+  userId String
+  user   User @relation(fields: [userId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([issueId])
+  @@index([userId])
+}
+
+// ============================================================================
+// SAVED VIEW
+// ============================================================================
+
+model SavedView {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  filters     Json
+  sorting     Json?
+  grouping    String?
+  viewType    ViewType @default(LIST)
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  creatorId String
+  creator   User @relation(fields: [creatorId], references: [id])
+
+  isShared Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([projectId])
+  @@index([creatorId])
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum MemberRole {
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+}
+
+enum StatusCategory {
+  BACKLOG
+  UNSTARTED
+  STARTED
+  COMPLETED
+  CANCELLED
+}
+
+enum Priority {
+  URGENT
+  HIGH
+  MEDIUM
+  LOW
+  NONE
+}
+
+enum RelationType {
+  BLOCKS
+  IS_BLOCKED_BY
+  RELATES_TO
+  DUPLICATES
+}
+
+enum SprintStatus {
+  PLANNED
+  ACTIVE
+  COMPLETED
+}
+
+enum ActivityType {
+  CREATED
+  UPDATED
+  STATUS_CHANGED
+  PRIORITY_CHANGED
+  ASSIGNED
+  UNASSIGNED
+  LABEL_ADDED
+  LABEL_REMOVED
+  SPRINT_CHANGED
+  COMMENT_ADDED
+  RELATION_ADDED
+  RELATION_REMOVED
+  DUE_DATE_CHANGED
+  ESTIMATE_CHANGED
+}
+
+enum ViewType {
+  LIST
+  BOARD
+  TABLE
+}
